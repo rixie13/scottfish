@@ -386,7 +386,8 @@ https://..."></textarea>
 
 <script>
 /* =====================================================================
-   ХРАНИЛИЩЕ: Google Apps Script (данные лежат в Google Таблице, ячейка A1)
+   ХРАНИЛИЩЕ: Google Apps Script. Облако — единственный источник истины:
+   страница показывает ровно то, что лежит в таблице, ничего не домешивает.
    ===================================================================== */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxoir3X739_K1b_ZK8OeK1JsqbbYmNULk7GE-tQ3Ubf92uPdIadFPySj08p_unercjS/exec';
 
@@ -419,8 +420,8 @@ function loadLocal(){
 }
 function loadDB(){ return dbCache; }
 
-/* Отправка в скрипт: no-cors (запрос доходит всегда), затем контрольное
-   чтение таблицы — пилюля честно показывает, дошли данные или нет */
+/* Отправка в облако: no-cors гарантированно доносит запрос,
+   затем контрольное чтение таблицы подтверждает сохранение */
 let saveQueue = Promise.resolve();
 function saveDB(db){
   dbCache = db;
@@ -442,37 +443,8 @@ function saveDB(db){
   });
 }
 
-function mergeDB(local, remote){
-  const users = {};
-  const names = new Set([
-    ...Object.keys(local.users || {}),
-    ...Object.keys(remote.users || {})
-  ]);
-  names.forEach(n => {
-    const l = (local.users  || {})[n];
-    const r = (remote.users || {})[n];
-    if (l && r){
-      const preferRemote = ((r.wishes || []).length) >= ((l.wishes || []).length);
-      const base = preferRemote ? r : l;
-      const other = preferRemote ? l : r;
-      users[n] = ensureUser({
-        pass:   base.pass   || other.pass   || '',
-        secret: base.secret || other.secret || '',
-        mp:     base.mp     || other.mp     || 'Wildberries',
-        addr:   base.addr   || other.addr   || '',
-        vk:     base.vk     || other.vk     || '',
-        wishes: base.wishes || []
-      });
-    } else {
-      users[n] = ensureUser(JSON.parse(JSON.stringify(l || r)));
-    }
-  });
-  const draw = (remote.draw && Object.keys(remote.draw).length)
-    ? remote.draw
-    : (local.draw || {});
-  return { users, draw };
-}
-
+/* Облако — источник истины. Никакого слияния: старые данные
+   с устройства не подмешиваются и не воскресают. */
 async function pullRemote(alertOnFail){
   setCloudPill('облако: синхронизация...', false);
   try {
@@ -480,9 +452,12 @@ async function pullRemote(alertOnFail){
     if (!res.ok) throw new Error('bad status');
     const data = await res.json();
     if (data && data.users){
-      const merged = mergeDB(loadLocal(), data);
-      dbCache = merged;
-      localStorage.setItem(DB_KEY, JSON.stringify(merged));
+      dbCache = { users:{}, draw:{} };
+      Object.keys(data.users).forEach(n => {
+        dbCache.users[n] = ensureUser(JSON.parse(JSON.stringify(data.users[n])));
+      });
+      dbCache.draw = JSON.parse(JSON.stringify(data.draw || {}));
+      localStorage.setItem(DB_KEY, JSON.stringify(dbCache));
       refreshCurrentView();
       setCloudPill('облако: синхронизировано', false);
     }
@@ -536,20 +511,24 @@ function restoreSession(){
   if (u){
     currentUser = ensureUser(JSON.parse(JSON.stringify(u)));
     currentUser.name = s.name;
-    document.getElementById('authCard').classList.add('hidden');
-    document.getElementById('recoveryCard').classList.add('hidden');
-    document.getElementById('userPanel').classList.remove('hidden');
-    document.getElementById('userName').textContent = s.name;
-    document.getElementById('mp').value = currentUser.mp;
-    document.getElementById('addr').value = currentUser.addr;
-    document.getElementById('myVk').value = currentUser.vk;
-    document.getElementById('mySecret').value = currentUser.secret;
-    renderMyWishes();
-    renderMyAssign();
-    showToast(`С возвращением, ${s.name}!`);
+    openUserPanel(s.name);
   } else {
     clearSession();
   }
+}
+
+function openUserPanel(name){
+  document.getElementById('authCard').classList.add('hidden');
+  document.getElementById('recoveryCard').classList.add('hidden');
+  document.getElementById('userPanel').classList.remove('hidden');
+  document.getElementById('userName').textContent = name;
+  document.getElementById('mp').value = currentUser.mp;
+  document.getElementById('addr').value = currentUser.addr;
+  document.getElementById('myVk').value = currentUser.vk;
+  document.getElementById('mySecret').value = currentUser.secret;
+  renderMyWishes();
+  renderMyAssign();
+  showToast(`С возвращением, ${name}!`);
 }
 
 /* ================= ОБРАТНЫЙ ОТСЧЁТ ================= */
@@ -737,16 +716,7 @@ function loginOrRegister(){
   currentUser = ensureUser(JSON.parse(JSON.stringify(db.users[name])));
   currentUser.name = name;
   saveSession(false, name);
-  document.getElementById('authCard').classList.add('hidden');
-  document.getElementById('recoveryCard').classList.add('hidden');
-  document.getElementById('userPanel').classList.remove('hidden');
-  document.getElementById('userName').textContent = name;
-  document.getElementById('mp').value = currentUser.mp;
-  document.getElementById('addr').value = currentUser.addr;
-  document.getElementById('myVk').value = currentUser.vk;
-  document.getElementById('mySecret').value = currentUser.secret;
-  renderMyWishes();
-  renderMyAssign();
+  openUserPanel(name);
   pullRemote(false);
 }
 
