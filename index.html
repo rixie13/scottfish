@@ -118,6 +118,12 @@
   .msg.ok  { display:block; background:rgba(110,230,170,.1); border:1px solid rgba(110,230,170,.35); color:var(--green); }
   .msg.err { display:block; background:rgba(255,110,130,.1); border:1px solid rgba(255,110,130,.35); color:var(--red); }
 
+  .notice {
+    background:rgba(245,201,92,.12); border:1px solid rgba(245,201,92,.4);
+    border-radius:12px; padding:12px 14px; margin-top:14px;
+    font-size:.88em; line-height:1.55; color:var(--text);
+  }
+
   .wish-item { background:rgba(5,9,20,.4); border-radius:16px; padding:14px; margin-top:14px;
                display:flex; gap:14px; align-items:flex-start; border:1px solid rgba(255,255,255,.08);
                transition:border-color .2s; }
@@ -302,6 +308,9 @@
       <textarea id="addr" rows="2" placeholder="Город, улица, адрес ПВЗ"></textarea>
 
       <hr>
+      <div class="notice">
+        <b>⚠️ Чтобы получить письмо от Санты в личку VK:</b> зайдите в наше сообщество и нажмите кнопку <b>«Разрешить сообщения»</b> под шапкой (или просто напишите туда «привет»). Без этого VK не даст системе отправить вам сообщение — результат жеребьёвки не дойдёт.
+      </div>
       <label>Ссылка на твой VK-профиль (чтобы Санта мог написать)</label>
       <input id="myVk" placeholder="https://vk.com/твой_логин">
 
@@ -392,8 +401,12 @@ https://..."></textarea>
       <div class="btn-row">
         <button onclick="sendDrawEmails()">Разослать письма на почту</button>
         <button class="ghost" onclick="sendDrawVk()">Разослать сообщения в VK</button>
+        <button class="ghost" onclick="retryVk()">Повторить VK для ошибок</button>
       </div>
-      <p class="hint">Письмо с новогодним дизайном придёт на email каждому, у кого он указан в профиле. Сообщение в VK уйдёт в личку от сообщества — каждому, кто один раз нажал «Разрешить сообщения» в группе. Итог VK-рассылки смотри в ячейке B1 таблицы. Ниже — запасные сообщения для VK: кнопка копирует текст и открывает чат.</p>
+      <p class="hint">Письмо с новогодним дизайном уйдёт на email каждому, у кого он указан в профиле. Сообщение в VK придёт в личку от сообщества — каждому, кто один раз нажал «Разрешить сообщения» в группе. Ниже — живой отчёт по VK-рассылке: у кого доставлено, у кого ошибка и почему. Кнопка «Повторить VK для ошибок» отправляет заново только неудачным — никому дважды лишнего не уйдёт.</p>
+      <div id="vkStatusBlock"></div>
+      <hr>
+      <p class="hint">А это запасные сообщения для VK: кнопка копирует текст и открывает чат — удобно, если у кого-то автосообщение не ушло.</p>
       <div id="notifyBlock"></div>
     </div>
 
@@ -406,7 +419,9 @@ https://..."></textarea>
 
 <script>
 /* =====================================================================
-   ХРАНИЛИЩЕ: Google Apps Script (Google Таблица, ячейка A1).
+   ХРАНИЛИЩЕ: Google Apps Script (Google Таблица).
+   A1 — данные (users + draw), B1 — текстовый отчёт VK-рассылки,
+   C1 — машинный отчёт VK-рассылки (кто получил, у кого ошибка).
    Облако — единственный источник истины. Авто-ремонт чинит безымянные
    записи (undefined) при каждой загрузке и сохраняет исправления.
    ===================================================================== */
@@ -419,6 +434,7 @@ const ADMIN_PASSWORD = 'santa2026';
 
 let currentUser = null;
 let dbCache = loadLocal();
+let vkStatus = null; /* отчёт последней VK-рассылки из облака */
 
 window.addEventListener('error', e => {
   if (e && e.message) showToast('Ошибка: ' + e.message);
@@ -512,6 +528,10 @@ async function pullRemote(alertOnFail){
       refreshCurrentView();
       setCloudPill('облако: синхронизировано', false);
 
+      /* отчёт VK-рассылки приходит из ячейки C1 */
+      vkStatus = data.vkStatus || null;
+      renderVkStatus();
+
       if (wasBroken) saveDB(dbCache);
     }
   } catch(e){
@@ -532,6 +552,7 @@ function refreshCurrentView(){
   if (currentUser.__admin){
     renderAdmin();
     renderNotify(dbCache);
+    renderVkStatus();
   } else {
     const fresh = dbCache.users[currentUser.name];
     if (fresh) currentUser = ensureUser(JSON.parse(JSON.stringify(fresh)));
@@ -557,6 +578,7 @@ function restoreSession(){
     document.getElementById('adminPanel').classList.remove('hidden');
     renderAdmin();
     renderNotify(dbCache);
+    renderVkStatus();
     showToast('С возвращением! Админка открыта');
     return;
   }
@@ -757,6 +779,7 @@ function loginOrRegister(){
     document.getElementById('adminPanel').classList.remove('hidden');
     renderAdmin();
     renderNotify(loadDB());
+    renderVkStatus();
     pullRemote(false);
     showToast('Панель администратора открыта');
     return;
@@ -1174,7 +1197,53 @@ function sendDrawVk(){
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ action:'notifyvk', data: JSON.parse(JSON.stringify(db)) })
   });
-  showToast(`Сообщения уходят в VK: ${withVk.length}. Итог через минуту — в ячейке B1 таблицы`);
+  showToast(`Сообщения уходят в VK: ${withVk.length}. Отчёт появится в блоке ниже через минуту`);
+  /* скрипт работает около минуты — подтягиваем отчёт дважды */
+  setTimeout(() => pullRemote(false), 50000);
+  setTimeout(() => pullRemote(false), 90000);
+}
+
+/* Повторная отправка только тем, у кого ошибка */
+function retryVk(){
+  const db = loadDB();
+  if (!vkStatus || !vkStatus.per) return showToast('Пока нет отчёта — сначала запустите рассылку');
+  const failed = Object.keys(vkStatus.per).filter(g => !vkStatus.per[g].ok && db.draw[g]);
+  if (!failed.length) return showToast('Все сообщения уже доставлены — повторять нечего 🎉');
+
+  const retryDb = JSON.parse(JSON.stringify(db));
+  retryDb.draw = {};
+  failed.forEach(g => retryDb.draw[g] = db.draw[g]);
+
+  fetch(API_URL, {
+    method: 'POST',
+    mode: 'no-cors',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action:'notifyvk', data: retryDb })
+  });
+  showToast(`Повторяю для ${failed.length}. Обновлённый отчёт появится через минуту`);
+  setTimeout(() => pullRemote(false), 50000);
+  setTimeout(() => pullRemote(false), 90000);
+}
+
+/* Живой отчёт VK-рассылки: у кого доставлено, у кого ошибка */
+function renderVkStatus(){
+  const box = document.getElementById('vkStatusBlock');
+  if (!box) return;
+  if (!vkStatus || !vkStatus.per){
+    box.innerHTML = '<p class="hint">Статус VK-рассылки появится здесь после первой отправки — обновится сам.</p>';
+    return;
+  }
+  const rows = Object.keys(vkStatus.per).map(g => {
+    const s = vkStatus.per[g];
+    return s.ok
+      ? `<div class="pair-line">✅ <b>${g}</b> — сообщение доставлено в личку</div>`
+      : `<div class="pair-line">⚠️ <b>${g}</b> — не ушло: ${String(s.error || 'ошибка').replace(/</g,'&lt;')}</div>`;
+  }).join('');
+  const failedCount = Object.values(vkStatus.per).filter(s => !s.ok).length;
+  const hint = failedCount
+    ? '<p class="hint">Не ушедшим чаще всего нужно нажать «Разрешить сообщения» в группе — после этого жмите «Повторить VK для ошибок».</p>'
+    : '<p class="hint">Все доставлены! 🎉</p>';
+  box.innerHTML = `<p class="hint">Отчёт VK-рассылки от ${vkStatus.time || ''}:</p>${rows}${hint}`;
 }
 
 function vkEsc(name){
