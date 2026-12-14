@@ -386,8 +386,9 @@ https://..."></textarea>
 
 <script>
 /* =====================================================================
-   ХРАНИЛИЩЕ: Google Apps Script. Облако — единственный источник истины:
-   страница показывает ровно то, что лежит в таблице, ничего не домешивает.
+   ХРАНИЛИЩЕ: Google Apps Script (Google Таблица, ячейка A1).
+   Облако — единственный источник истины. Авто-ремонт чинит безымянные
+   записи (undefined) при каждой загрузке и сохраняет исправления.
    ===================================================================== */
 const API_URL = 'https://script.google.com/macros/s/AKfycbxoir3X739_K1b_ZK8OeK1JsqbbYmNULk7GE-tQ3Ubf92uPdIadFPySj08p_unercjS/exec';
 
@@ -443,8 +444,35 @@ function saveDB(db){
   });
 }
 
-/* Облако — источник истины. Никакого слияния: старые данные
-   с устройства не подмешиваются и не воскресают. */
+/* Авто-ремонт: безымянные записи (undefined, пустые) переклеиваем
+   в правильный аккаунт и вычищаем из облака навсегда */
+function sanitizeDB(db){
+  let changed = false;
+  const garbage = Object.keys(db.users).filter(n => !n || n === 'undefined' || n === 'null');
+  const real = Object.keys(db.users).filter(n => !garbage.includes(n));
+  garbage.forEach(g => {
+    const b = db.users[g] || {};
+    /* куда переносить: сначала ищем реального пользователя с тем же паролем,
+       иначе — если реальный пользователь один, переносим ему */
+    let target = null;
+    if (b.pass) target = real.find(n => db.users[n].pass === b.pass) || null;
+    if (!target && real.length === 1) target = real[0];
+
+    if (target){
+      const t = db.users[target];
+      t.addr   = t.addr   || b.addr   || '';
+      t.vk     = t.vk     || b.vk     || '';
+      t.pass   = t.pass   || b.pass   || '';
+      t.secret = t.secret || b.secret || '';
+      t.wishes = (t.wishes || []).concat(b.wishes || []);
+      showToast(`Данные безымянной записи перенесены: ${target}`);
+    }
+    delete db.users[g];
+    changed = true;
+  });
+  return changed;
+}
+
 async function pullRemote(alertOnFail){
   setCloudPill('облако: синхронизация...', false);
   try {
@@ -457,9 +485,15 @@ async function pullRemote(alertOnFail){
         dbCache.users[n] = ensureUser(JSON.parse(JSON.stringify(data.users[n])));
       });
       dbCache.draw = JSON.parse(JSON.stringify(data.draw || {}));
+
+      const wasBroken = sanitizeDB(dbCache);
+
       localStorage.setItem(DB_KEY, JSON.stringify(dbCache));
       refreshCurrentView();
       setCloudPill('облако: синхронизировано', false);
+
+      /* если чинили — сразу сохраняем исправленное в таблицу */
+      if (wasBroken) saveDB(dbCache);
     }
   } catch(e){
     setCloudPill('облако: недоступно, локальный режим', true);
@@ -689,6 +723,9 @@ function loginOrRegister(){
   const name = document.getElementById('loginName').value.trim();
   const pass = document.getElementById('loginPass').value;
   if (!name || !pass) return showMsg('authMsg','Введите имя и пароль', false);
+  if (name === 'undefined' || name === 'null'){
+    return showMsg('authMsg','Такое имя нельзя — придумайте настоящее', false);
+  }
 
   const db = loadDB();
 
@@ -1001,6 +1038,21 @@ function resetUserPass(name){
   }
 }
 
+function deleteUser(name){
+  if (!confirm(`Удалить участника «${name}» со всеми подарками?\nОтменить будет нельзя.`)) return;
+  const db = loadDB();
+  delete db.users[name];
+  const draw = {};
+  Object.keys(db.draw).forEach(g => {
+    if (g !== name && db.draw[g] !== name) draw[g] = db.draw[g];
+  });
+  db.draw = draw;
+  saveDB(db);
+  renderAdmin();
+  renderNotify(db);
+  showToast(`Участник ${name} удалён`);
+}
+
 function clearAllWishes(){
   const db = loadDB();
   const names = Object.keys(db.users);
@@ -1052,7 +1104,8 @@ function renderAdmin(){
         h += u.wishes.length
           ? u.wishes.map(w => wishHTML(w, false, -1)).join('')
           : '<p class="hint">вишлист пуст — участник ещё ничего не добавил</p>';
-        h += `<button class="ghost admin-btn" onclick="resetUserPass('${name.replace(/'/g, "\\'")}')">сбросить пароль</button>`;
+        h += `<button class="ghost admin-btn" onclick="resetUserPass('${name.replace(/'/g, "\\'")}')">сбросить пароль</button>
+              <button class="red admin-btn" onclick="deleteUser('${name.replace(/'/g, "\\'")}')">удалить участника</button>`;
         h += '</div>';
         return h;
       }).join('')
@@ -1157,6 +1210,12 @@ function resetDraw(){
 
 /* ================= СТАРТ ================= */
 pullRemote(true);
+
+/* Мусорные записи без имени (undefined, пустые) в панель не попадают */
+if (dbCache.users){
+  ['undefined', 'null', ''].forEach(k => delete dbCache.users[k]);
+}
+
 restoreSession();
 setInterval(() => pullRemote(false), 30000);
 window.addEventListener('focus', () => pullRemote(false));
