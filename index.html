@@ -88,6 +88,17 @@
   input:focus, select:focus, textarea:focus { border-color:var(--gold); box-shadow:0 0 0 3px rgba(245,201,92,.12); }
   select option { color:#000; }
 
+  /* Глазик для паролей */
+  .pass-wrap { position:relative; }
+  .pass-toggle {
+    position:absolute; right:8px; top:50%; transform:translateY(-50%);
+    background:none; border:none; margin:0; padding:4px 8px;
+    cursor:pointer; font-size:1.15em; color:var(--muted);
+    box-shadow:none; line-height:1;
+  }
+  .pass-toggle:hover { color:var(--gold); transform:translateY(-50%); filter:none; }
+  input[type="password"] { padding-right:46px; }
+
   button {
     margin-top:16px; padding:12px 28px; border:none; border-radius:14px; cursor:pointer;
     font-size:.95em; font-weight:700; color:#1a1206;
@@ -244,11 +255,11 @@
     <h2>Вход</h2>
     <label>Имя (как в семье)</label>
     <input id="loginName" placeholder="Например: Нели">
-    <label>Пароль</label>
+    <label>Пароль (глазик справа — проверить, что ввели)</label>
     <input id="loginPass" type="password" placeholder="Напиши простой, чтобы его запомнить">
     <div id="registerSecretRow">
       <label>Секретное слово (для восстановления пароля) — только для нового аккаунта</label>
-      <input id="loginSecret" placeholder="Например: кличка кота. Не рассказывай никому!">
+      <input id="loginSecret" type="password" placeholder="Например: кличка кота. Не рассказывай никому!">
       <p class="hint">Если забыли пароль — введёте это слово и зададите новый.</p>
     </div>
     <button onclick="loginOrRegister()">Я готов(а) расчехлять свой кэш</button>
@@ -452,8 +463,6 @@ function sanitizeDB(db){
   const real = Object.keys(db.users).filter(n => !garbage.includes(n));
   garbage.forEach(g => {
     const b = db.users[g] || {};
-    /* куда переносить: сначала ищем реального пользователя с тем же паролем,
-       иначе — если реальный пользователь один, переносим ему */
     let target = null;
     if (b.pass) target = real.find(n => db.users[n].pass === b.pass) || null;
     if (!target && real.length === 1) target = real[0];
@@ -1219,6 +1228,30 @@ if (dbCache.users){
 restoreSession();
 setInterval(() => pullRemote(false), 30000);
 window.addEventListener('focus', () => pullRemote(false));
+</script>
+
+<script>
+/* Глазик показать/скрыть — автоматически цепляется ко всем полям паролей */
+(function addEyeToggles(){
+  document.querySelectorAll('input[type="password"]').forEach(inp => {
+    const wrap = document.createElement('div');
+    wrap.className = 'pass-wrap';
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp);
+
+    const eye = document.createElement('button');
+    eye.type = 'button';
+    eye.className = 'pass-toggle';
+    eye.textContent = '\uD83D\uDC41';
+    eye.title = 'Показать/скрыть пароль';
+    eye.onclick = () => {
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      eye.textContent = show ? '\uD83D\uDE48' : '\uD83D\uDC41';
+    };
+    wrap.appendChild(eye);
+  });
+})();
 </script>
 </body>
 </html>
